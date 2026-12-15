@@ -47,3 +47,30 @@ func TestNewCardSites(t *testing.T) {
 		t.Errorf("eztv: %q %v %v", b.URL, ok, err)
 	}
 }
+
+// TorrentDay writes an apostrophe as \' (PHP addslashes), which strict JSON
+// refuses. The whole page must still read, the other titles included.
+func TestCardSiteBackslashApostrophe(t *testing.T) {
+	t.Parallel()
+	card, err := cards.Parse([]byte(`{"format":1,"id":"torrentday","name":"TorrentDay","about":"Private tracker.",
+		"languages":["en"],"kinds":["movie","tv","music"],"private":true,"addresses":["https://www.torrentday.com"],
+		"sign_in":{"type":"cookie"},"pacing":{"gap_ms":3000,"per_hour":60,"timeout_ms":30000},
+		"search":{"path":"/t.json?q={text}","headers":{"Cookie":"{cookie}"}},
+		"reader":{"type":"json","items":"*","fields":{"title":"name","link":"/download.php/{t}/{t}.torrent",
+			"info":"/details.php?id={t}","size":"size","seeders":"seeders","leechers":"leechers","date":"ctime","id":"t"},
+			"signed_out_if":["<html"]},"maintainers":["lightningdocfd"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `[{"t":101,"size":2048,"seeders":8,"leechers":1,"ctime":1777340600,"name":"Schindler\'s List 1993 1080p BluRay x264-GRP"},` +
+		`{"t":102,"size":4096,"seeders":2,"leechers":0,"ctime":1777340700,"name":"Copper Valley S01E05 1080p WEB-DL"}]`
+	items, err := parseCard(card, "https://www.torrentday.com", []byte(raw))
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items %+v err %v", items, err)
+	}
+	a := items[0]
+	if a.Title != "Schindler's List 1993 1080p BluRay x264-GRP" || a.Link != "https://www.torrentday.com/download.php/101/101.torrent" ||
+		a.Size != 2048 || *a.Seeders != 8 || a.Published.IsZero() || items[1].Title != "Copper Valley S01E05 1080p WEB-DL" {
+		t.Fatalf("items %+v", items)
+	}
+}
