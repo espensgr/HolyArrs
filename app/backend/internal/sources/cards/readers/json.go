@@ -13,10 +13,8 @@ type jsonRow struct {
 }
 
 func jsonRows(raw []byte, path []string) ([]row, error) {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var top any
-	if err := d.Decode(&top); err != nil {
+	top, read := decodeLoose(raw)
+	if !read {
 		return nil, ErrNotList
 	}
 	if m, isObj := top.(map[string]any); isObj {
@@ -123,4 +121,55 @@ func (r jsonRow) get(path, _ string) (string, bool) {
 		return "", false
 	}
 	return "", false
+}
+
+// decodeLoose reads one JSON value. Some sites (TorrentDay) escape an
+// apostrophe as \' the way PHP's addslashes does, which strict JSON refuses.
+// Only when the strict read fails and the answer holds \' is it read again
+// with those escapes dropped, so a valid answer is never changed.
+func decodeLoose(raw []byte) (any, bool) {
+	if v, err := decodeStrict(raw); err == nil {
+		return v, true
+	}
+	if !bytes.Contains(raw, []byte(`\'`)) {
+		return nil, false
+	}
+	v, err := decodeStrict(dropApostropheEscapes(raw))
+	return v, err == nil
+}
+
+func decodeStrict(raw []byte) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	err := d.Decode(&v)
+	return v, err
+}
+
+// dropApostropheEscapes removes the backslash of \' inside strings. A
+// backslash always takes the next byte with it, so \\' (an escaped
+// backslash followed by a plain apostrophe) is copied as it is.
+func dropApostropheEscapes(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	inStr := false
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if !inStr {
+			inStr = b == '"'
+			out = append(out, b)
+			continue
+		}
+		switch {
+		case b == '"':
+			inStr = false
+		case b == '\\' && i+1 < len(raw):
+			i++
+			if raw[i] != '\'' {
+				out = append(out, b)
+			}
+			b = raw[i]
+		}
+		out = append(out, b)
+	}
+	return out
 }

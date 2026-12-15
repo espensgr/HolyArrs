@@ -190,3 +190,35 @@ func TestValues(t *testing.T) {
 		t.Error("count with comma")
 	}
 }
+
+// TorrentDay writes an apostrophe as \' (PHP addslashes). The answer must
+// still read, and every real escape must keep its meaning.
+func TestJSONBackslashApostrophe(t *testing.T) {
+	s := spec(t, `{"type":"json","items":"*","fields":{"title":"t","link":"u"}}`)
+	raw := `[` +
+		`{"t":"The Dog\'s Day","u":"/1"},` +
+		`{"t":"Ends in \\","u":"/2"},` +
+		`{"t":"C:\\'x'","u":"/3"},` +
+		`{"t":"A\\\'B","u":"/4"},` +
+		`{"t":"q \" t\tu \u00e9","u":"/5"}` +
+		`]`
+	want := []string{"The Dog's Day", `Ends in \`, `C:\'x'`, `A\'B`, "q \" t u é"}
+	items := read(t, s, raw)
+	if len(items) != len(want) {
+		t.Fatalf("got %d items, want %d: %+v", len(items), len(want), items)
+	}
+	for i, w := range want {
+		if items[i].Title != w {
+			t.Errorf("item %d: title %q, want %q", i, items[i].Title, w)
+		}
+	}
+}
+
+// Broken answers without \' are still refused, and so is \' outside a string.
+func TestJSONBackslashApostropheStillStrict(t *testing.T) {
+	for _, raw := range []string{``, `[\'x\']`, `["a\'b\x"]`, `<html>it\'s</html>`} {
+		if _, ok := decodeLoose([]byte(raw)); ok {
+			t.Errorf("%q: read, want refused", raw)
+		}
+	}
+}
